@@ -90,6 +90,25 @@ const rareTables: Record<PackMood, Array<{ tag: PullTag; odds: number; query: st
   ],
 };
 
+export const moodCopy: Record<PackMood, { label: string; description: string }> = {
+  balanced: {
+    label: 'Balanced pulls',
+    description: 'Standard booster odds. A steady mix of holos with the occasional legendary.',
+  },
+  chaos: {
+    label: 'Chaos odds',
+    description: 'Volatility mode. Rares and ultra rares show up far more often.',
+  },
+  legendary: {
+    label: 'Legend hunt',
+    description: 'Odds skewed hard toward legendary and mythical Pokemon.',
+  },
+};
+
+export function getRareOdds(mood: PackMood) {
+  return rareTables[mood].map((entry) => ({ tag: entry.tag, odds: entry.odds }));
+}
+
 export async function openPack(mood: PackMood): Promise<OpenedCard[]> {
   const baseCards = await Promise.all(
     baseSlots.map(async (slot) => {

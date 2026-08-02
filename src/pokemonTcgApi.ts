@@ -40,7 +40,8 @@ export async function findRandomCards(query: string, amount: number): Promise<Po
     return sample(cached, amount);
   }
 
-  const page = await fetchCards(query, 1, 250);
+  const pageSize = Math.min(250, Math.max(amount * 20, 60));
+  const page = await fetchCards(query, 1, pageSize);
   if (!page.data.length) {
     throw new Error(`No cards found for query: ${query}`);
   }
@@ -48,6 +49,10 @@ export async function findRandomCards(query: string, amount: number): Promise<Po
   cardPoolCache.set(query, page.data);
   return sample(page.data, amount);
 }
+
+const REQUEST_TIMEOUT_MS = 15000;
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 700;
 
 async function fetchCards(query: string, page: number, pageSize: number): Promise<ApiListResponse<PokemonCard>> {
   const url = new URL(`${baseUrl}/cards`);
@@ -67,19 +72,50 @@ async function fetchCards(query: string, page: number, pageSize: number): Promis
     'cardmarket',
   ].join(','));
 
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 5000);
+  let lastError: Error = new Error('Pokemon TCG API request failed.');
 
-  const response = await fetch(url, {
-    headers: apiKey ? { 'X-Api-Key': apiKey } : undefined,
-    signal: controller.signal,
-  }).finally(() => window.clearTimeout(timeout));
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  if (!response.ok) {
-    throw new Error(`Pokemon TCG API returned ${response.status}. Try again in a moment.`);
+    try {
+      const response = await fetch(url, {
+        headers: apiKey ? { 'X-Api-Key': apiKey } : undefined,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        if (response.status >= 500 && attempt < MAX_ATTEMPTS) {
+          lastError = new Error(`Pokemon TCG API returned ${response.status}.`);
+          await delay(RETRY_DELAY_MS * attempt);
+          continue;
+        }
+        throw new Error(`Pokemon TCG API returned ${response.status}. Try again in a moment.`);
+      }
+
+      return (await response.json()) as ApiListResponse<PokemonCard>;
+    } catch (error) {
+      const isAbort = error instanceof DOMException && error.name === 'AbortError';
+      lastError = isAbort
+        ? new Error('Pokemon TCG API took too long to respond.')
+        : error instanceof Error
+          ? error
+          : lastError;
+
+      if (attempt < MAX_ATTEMPTS) {
+        await delay(RETRY_DELAY_MS * attempt);
+        continue;
+      }
+    } finally {
+      window.clearTimeout(timeout);
+    }
   }
 
-  return response.json() as Promise<ApiListResponse<PokemonCard>>;
+  throw new Error(`${lastError.message} The card database is having trouble right now — try again in a moment.`);
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function sample<T>(items: T[], amount: number) {
